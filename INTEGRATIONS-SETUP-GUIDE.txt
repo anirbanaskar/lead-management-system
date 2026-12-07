@@ -1,0 +1,534 @@
+==============================================================================
+ ADMISSIONS CRM - INTEGRATIONS SETUP GUIDE
+ Requirements and step-by-step instructions for every integration
+ Last updated: 7 Dec 2026 (matches Milestones 1-9)
+==============================================================================
+
+HOW TO READ THIS
+----------------
+- Replace YOUR-DOMAIN everywhere with your real CRM address, for example
+  crm.yourinstitute.in (no https://, no trailing slash, unless shown).
+- "Server settings file" means /etc/lms/lms.env on the DigitalOcean Droplet
+  (or .env.local on a developer laptop). After editing it, run:
+      sudo -iu lms sh -c 'cd current && ENV_FILE=/etc/lms/lms.env npm run env:check'
+      sudo systemctl restart lms
+- Format in that file: KEY=value, one per line. Put a value in "double quotes"
+  if it contains # or spaces. Groups marked ALL-OR-NONE must be filled in
+  completely or left completely blank, otherwise the app refuses to start.
+- Never paste secrets (tokens, keys, passwords) into chats, emails or
+  spreadsheets. Keep a copy of lms.env in a password manager.
+
+STATUS OF EACH INTEGRATION
+--------------------------
+  #   Integration                         Built in CRM?   Needs
+  --  ----------------------------------  --------------  -------------------------
+  1   Website / landing-page forms        YES             1 server setting
+  2   Meta Lead Ads (Facebook/Instagram)  YES             Meta app + Page token
+  3   Google Ads lead forms               YES             nothing on the server
+  4   CSV / Excel import                  YES             nothing
+  5   Google Sheets backup                YES             Google Cloud service account
+  6   Push notifications (phones)         YES             3 server settings
+  7   WhatsApp Cloud API (campaigns+chat) YES             Meta WhatsApp Business setup
+  8   WAHA (per-counsellor WhatsApp)      NO - design only  see section 8 before deciding
+
+Recommended order: 0 (basics) -> 6 -> 1 -> 2 -> 3 -> 5 -> 7 -> (8 only if decided).
+
+
+==============================================================================
+ 0. BASICS THAT EVERY INTEGRATION NEEDS
+==============================================================================
+
+REQUIREMENTS
+- The CRM running on the Droplet with HTTPS on a real domain
+  (Meta, Google and WhatsApp only call public https addresses).
+- DNS "A" record: YOUR-DOMAIN -> Droplet IP.
+- Neon database (pooled connection string, host contains "-pooler").
+- Super Admin login to the CRM.
+
+STEPS (once; full details in README -> "Deploying to a DigitalOcean Droplet")
+1. Create the Droplet (Ubuntu 24.04, 2 GB RAM, Bangalore region).
+2. Point the domain's A record at the Droplet IP; wait until
+   "ping YOUR-DOMAIN" shows that IP.
+3. Copy the deploy/ folder to the server and run setup-droplet.sh
+   with DOMAIN=YOUR-DOMAIN and ACME_EMAIL=<your IT email>.
+   It creates /etc/lms/lms.env with fresh CRON_SECRET, APP_ENCRYPTION_KEY and
+   INBOUND_WEBHOOK_SECRET.
+4. In /etc/lms/lms.env set at least:
+       APP_URL=https://YOUR-DOMAIN
+       DATABASE_URL=<Neon pooled connection string>
+5. Deploy (deploy.sh or upload.sh), create the Super Admin, and check
+   https://YOUR-DOMAIN/api/health shows {"ok":true,"db":"up"}.
+
+IMPORTANT
+- Never change APP_ENCRYPTION_KEY after connecting Meta Pages or WhatsApp:
+  their tokens are stored encrypted with it and would become unreadable.
+- The CRM runs its own every-minute scheduler (reminders, retries, Sheets
+  sync, WhatsApp sending). No cron job is required.
+
+
+==============================================================================
+ 1. WEBSITE / LANDING-PAGE FORMS
+==============================================================================
+
+WHAT IT DOES
+Any form on your website (or a form builder such as WordPress, Elementor,
+Webflow, Zapier/Make, Pabbly) can post leads straight into the CRM.
+
+REQUIREMENTS
+- Server setting INBOUND_WEBHOOK_SECRET (24+ random characters).
+  setup-droplet.sh already creates one. To make one yourself:
+      openssl rand -base64 32
+- Your website or form tool must be able to send an HTTP POST.
+
+STEPS
+1. Read the secret: sudo grep INBOUND_WEBHOOK_SECRET /etc/lms/lms.env
+2. Configure your form/tool to POST to:
+       https://YOUR-DOMAIN/api/webhooks/leads
+   Send the secret in ONE of these ways (best first):
+       Header   x-webhook-secret: <secret>
+       Header   Authorization: Bearer <secret>
+       URL      https://YOUR-DOMAIN/api/webhooks/leads?secret=<secret>
+                (only if the tool cannot set headers)
+3. Body: JSON, form-encoded or multipart. Field names are matched loosely:
+       name, phone / mobile (required), email, class, program / course,
+       centre / branch, city, utm_source, utm_medium, utm_campaign,
+       landing_page, form_name, external_id (your own unique id - makes
+       resending safe).
+4. Test with:
+       curl -X POST https://YOUR-DOMAIN/api/webhooks/leads \
+         -H "x-webhook-secret: <secret>" -H "content-type: application/json" \
+         -d '{"name":"Test Lead","phone":"9876500000","course":"NEET","external_id":"test-1"}'
+   Answers: 201 = new lead, 200 = re-enquiry / repeat, 422 = phone missing
+   or invalid, 202 = stored and will be retried.
+5. Check Settings -> Integrations -> Recent deliveries. A ready-made example
+   is also shown on that page.
+
+TIPS
+- Prefer posting from your web server, not from the visitor's browser, so
+  the secret isn't visible in the page source.
+- Class / course / centre answers that don't match your Settings lists are
+  not guessed; they are kept as an extra field and the form default is used.
+
+
+==============================================================================
+ 2. META LEAD ADS (FACEBOOK AND INSTAGRAM INSTANT FORMS)
+==============================================================================
+
+WHAT IT DOES
+Every lead from a Facebook/Instagram lead-form ad arrives in the CRM within
+seconds, is assigned to a Caller and pushes a notification. Several Pages
+are supported. Past leads (up to 90 days) can be back-filled.
+
+REQUIREMENTS
+- Meta Business portfolio (business.facebook.com) that owns the Pages and the
+  ad account. Business verification is recommended (needed to make the app
+  Live and for some permissions).
+- A person who is admin of the Business portfolio and of each Facebook Page.
+- A Meta developer account (developers.facebook.com) for that person.
+- Server settings (ALL-OR-NONE group):
+      META_APP_ID=          (from the Meta app)
+      META_APP_SECRET=      (from the Meta app)
+      META_VERIFY_TOKEN=    (any random text, 16+ characters - you choose it)
+      META_GRAPH_VERSION=v24.0   (optional; this is the default)
+  The SAME Meta app and settings are used by WhatsApp (section 7).
+
+STEP 1 - Create the Meta app
+  1. developers.facebook.com -> My Apps -> Create app -> type "Business" ->
+     connect it to your Business portfolio.
+  2. App settings -> Basic: copy App ID and App secret.
+     Add a Privacy Policy URL (your website's privacy page) - required to go
+     Live.
+  3. Put META_APP_ID, META_APP_SECRET and a new META_VERIFY_TOKEN
+     (openssl rand -hex 16) in lms.env. Run env:check and restart.
+
+STEP 2 - Webhook
+  1. In the app: Add product -> Webhooks -> choose object "Page".
+  2. Callback URL:  https://YOUR-DOMAIN/api/integrations/meta/webhook
+     Verify token:  the META_VERIFY_TOKEN value
+     -> Verify and save (the CRM must already be live with these settings).
+  3. Subscribe to the field "leadgen".
+
+STEP 3 - Permissions
+  Needed: leads_retrieval, pages_manage_metadata, pages_show_list,
+          pages_read_engagement, and ads_read (optional - only to store
+          campaign / ad set / ad NAMES instead of just ids).
+  - In Development mode these work only for app admins/testers.
+  - For real use switch the app to Live (top of the app dashboard).
+    Meta may ask for Business verification and App Review / Advanced access
+    for leads_retrieval.
+
+STEP 4 - Get a long-lived Page access token (one per Page)
+  Option A (recommended, does not depend on one person's Facebook login):
+    business.facebook.com -> Settings -> Users -> System users -> Add
+    (Admin) -> Assign assets: the Page(s) (full control) and the app ->
+    Generate new token for the app with the permissions above, expiry Never.
+    Then get the Page token:
+      https://graph.facebook.com/v24.0/me/accounts?access_token=<SYSTEM_USER_TOKEN>
+    and copy the "access_token" shown for each Page.
+  Option B (Graph API Explorer):
+    1. developers.facebook.com/tools/explorer -> your app -> Get User Access
+       Token with the permissions above.
+    2. Exchange it for a long-lived user token:
+       https://graph.facebook.com/v24.0/oauth/access_token?grant_type=fb_exchange_token&client_id=APP_ID&client_secret=APP_SECRET&fb_exchange_token=SHORT_USER_TOKEN
+    3. https://graph.facebook.com/v24.0/me/accounts?access_token=LONG_USER_TOKEN
+       -> the access_token listed for each Page does not expire.
+
+STEP 5 - Allow the app to read leads
+  Facebook Page -> Settings -> Leads access (Leads Access Manager / Business
+  settings -> Integrations -> Leads access): make sure your app (CRM) is
+  allowed. If access is restricted and the app is missing, Facebook sends the
+  webhook but refuses to give the lead details.
+
+STEP 6 - Connect in the CRM (Super Admin)
+  1. Settings -> Integrations -> Connect a Page: Page ID + Page token.
+     The CRM checks the token, stores it encrypted, subscribes the Page to
+     leadgen and loads its lead forms.
+  2. For each form: Mapping & defaults - check fields are matched; set a
+     default centre / program / Caller if the form doesn't ask.
+  3. Backfill (up to 90 days) to pull leads you already have in Meta.
+
+STEP 7 - Test
+  developers.facebook.com/tools/lead-ads-testing -> choose Page and form ->
+  Create lead. It appears in Recent deliveries as "Test lead" (test leads are
+  never put in a calling queue).
+
+TROUBLESHOOTING
+- "Token expired / permission removed": connect the Page again with a new
+  token, then press Retry on failed deliveries.
+- Webhook arrives but lead can't be read: Leads Access (Step 5).
+- Webhook never arrives: app not Live, field "leadgen" not subscribed, or the
+  Page not connected in the CRM.
+
+
+==============================================================================
+ 3. GOOGLE ADS LEAD FORMS
+==============================================================================
+
+REQUIREMENTS
+- Google Ads account with campaigns using a lead form asset.
+- Nothing on the server - each form gets its own key in the CRM.
+
+STEPS
+1. CRM: Settings -> Integrations -> Add Google form (give it a name).
+   Copy the generated KEY.
+2. Google Ads -> Assets -> Lead form (or open the campaign's lead form) ->
+   Lead delivery -> Webhook integration:
+       Webhook URL: https://YOUR-DOMAIN/api/integrations/google-ads/webhook
+       Key:         the key from step 1
+   -> Send test data.
+3. The test appears as "Test lead" in Recent deliveries and teaches the CRM
+   the form's columns. Open Mapping & defaults and check them.
+4. Real leads arrive within seconds. Google's repeats are ignored.
+
+NOTES
+- One key can be used on several Google forms.
+- "New key" in the CRM makes the old key stop working - update Google Ads
+  immediately afterwards.
+- Leads that arrived before the webhook was set up can be downloaded as CSV
+  from the lead form in Google Ads and brought in with the CSV import.
+
+
+==============================================================================
+ 4. CSV / EXCEL IMPORT
+==============================================================================
+
+No setup. Import leads (Super Admin / Admins) -> upload file (max 10 MB /
+20,000 rows) -> match columns -> defaults -> check -> import. Download the
+template from the Import page for the right column names and valid values.
+
+
+==============================================================================
+ 5. GOOGLE SHEETS BACKUP
+==============================================================================
+
+WHAT IT DOES
+Every minute the CRM copies leads, calls, stage changes and users into one
+Google Sheet (tabs: Leads, Calls, Stage_History, Users). The database is the
+master copy; the sheet is a readable backup.
+
+REQUIREMENTS
+- A Google account (Google Workspace account of the institute recommended).
+- A Google Cloud project with the Google Sheets API enabled.
+- A service account with a JSON key.
+- Server settings (ALL-OR-NONE group):
+      GOOGLE_SERVICE_ACCOUNT_JSON_BASE64=   (the key file, base64 on one line)
+      GOOGLE_SHEETS_SPREADSHEET_ID=         (id from the sheet's URL)
+
+STEPS
+1. console.cloud.google.com -> create (or pick) a project.
+2. APIs & Services -> Library -> "Google Sheets API" -> Enable.
+3. IAM & Admin -> Service accounts -> Create service account (any name, no
+   roles needed) -> open it -> Keys -> Add key -> Create new key -> JSON.
+   A file downloads.
+4. Turn the file into one line of base64:
+       Mac:    base64 -i key.json
+       Linux:  base64 -w0 key.json
+   Put the output in GOOGLE_SERVICE_ACCOUNT_JSON_BASE64="...".
+   Then DELETE the downloaded key.json.
+5. Create an empty Google Sheet. Click Share -> add the service account's
+   email (looks like name@project.iam.gserviceaccount.com, shown on the
+   service account page as "client_email") as EDITOR.
+6. Copy the id from the sheet URL:
+       https://docs.google.com/spreadsheets/d/<THIS-PART>/edit
+   -> GOOGLE_SHEETS_SPREADSHEET_ID=<THIS-PART>
+7. env:check, restart. Within a minute the CRM creates the tabs and fills
+   them (automatic full resync).
+8. Check the Sheets sync page (/sync): health, last sync, failures,
+   Sync now / Retry failed / Full resync.
+
+RULES
+- Don't edit, sort or delete rows in the sheet; the CRM repairs it but it is
+  a backup, not a working copy. Make a copy if you need to analyse data.
+- One sheet holds roughly 80,000 leads with their calls. After that, create a
+  new sheet and change GOOGLE_SHEETS_SPREADSHEET_ID (it rebuilds itself).
+
+TROUBLESHOOTING (shown on the /sync page)
+- "not shared" / 403: share the sheet with the service account email.
+- "not found" / 404: wrong spreadsheet id.
+- "bad key": re-create the key and the base64 value.
+
+
+==============================================================================
+ 6. PUSH NOTIFICATIONS (CALLERS' PHONES)
+==============================================================================
+
+REQUIREMENTS
+- Server settings (ALL-OR-NONE group):
+      VAPID_PUBLIC_KEY=
+      VAPID_PRIVATE_KEY=
+      VAPID_SUBJECT=mailto:<an IT email of the institute>
+- Android: Chrome, Edge or Samsung Internet. iPhone/iPad: iOS 16.4+ and the
+  CRM installed to the home screen (Safari -> Share -> Add to Home Screen).
+
+STEPS
+1. On any computer with Node:  npx web-push generate-vapid-keys
+2. Copy the public and private keys into lms.env, set VAPID_SUBJECT,
+   env:check, restart.
+3. Each person: open the CRM on their phone -> install it -> tap
+   "Turn on notifications" once per device.
+
+NOTE: generating new keys later makes every device turn notifications on
+again - generate them once and keep them.
+
+
+==============================================================================
+ 7. WHATSAPP - OFFICIAL CLOUD API (CAMPAIGNS AND CHAT)
+==============================================================================
+
+WHAT IT DOES
+One official business WhatsApp number for bulk template campaigns
+(personalised pictures, reports, opt-outs) and two-way chat from the CRM.
+This is Meta's official API - no risk of the number being banned for using
+the API itself (quality rules still apply).
+
+REQUIREMENTS
+- The Meta app and server settings from section 2 (META_APP_ID,
+  META_APP_SECRET, META_VERIFY_TOKEN). Also needed: META_APP_ID for
+  submitting templates with pictures.
+- Meta Business portfolio (verification strongly recommended: raises
+  sending limits and shows the display name).
+- A phone number for the business that is NOT registered on the WhatsApp or
+  WhatsApp Business app (a new SIM or a landline that can receive an SMS /
+  voice call for the code). If a number is on the app, it must be deleted
+  from the app first.
+- A display name matching your institute's branding (Meta reviews it).
+- A payment method (card) in WhatsApp Manager - marketing messages are billed
+  per delivered message (India roughly Rs 0.8-0.9 marketing, less for utility).
+- The CRM on its public https address (Meta downloads personalised pictures
+  from it).
+- Only message people who agreed to receive WhatsApp messages from you.
+
+STEP 1 - Add WhatsApp to the Meta app
+  developers.facebook.com -> your app -> Add product -> WhatsApp -> Set up.
+  Meta gives a free TEST number that can message up to 5 phones you verify
+  on the API Setup page - use it for a first trial.
+
+STEP 2 - Add your real number
+  App -> WhatsApp -> API Setup -> Add phone number -> business name, display
+  name, category -> verify with the SMS / call code.
+  WhatsApp Manager (business.facebook.com -> WhatsApp accounts) ->
+  Payment settings -> add a payment method.
+
+STEP 3 - Permanent token
+  business.facebook.com -> Settings -> Users -> System users -> Add (role
+  Admin) -> Assign assets: the app (full control) AND the WhatsApp account
+  (full control) -> Generate new token for the app, expiry NEVER, with
+  permissions whatsapp_business_management and whatsapp_business_messaging.
+  Copy it once (it is not shown again).
+  Do NOT use the 24-hour token shown on the API Setup page.
+
+STEP 4 - Copy the IDs
+  App -> WhatsApp -> API Setup: "Phone number ID" and
+  "WhatsApp Business Account ID".
+
+STEP 5 - Connect in the CRM (Super Admin)
+  WhatsApp -> Settings: paste the two IDs and the token -> Save and test.
+  The CRM shows the number, display name, quality rating and daily limit,
+  and subscribes the app to the WhatsApp account. The token is stored
+  encrypted and never shown again.
+
+STEP 6 - Webhook
+  App -> WhatsApp -> Configuration -> Edit:
+      Callback URL:  https://YOUR-DOMAIN/api/integrations/whatsapp/webhook
+      Verify token:  the META_VERIFY_TOKEN value
+  -> Verify and save. Under Webhook fields subscribe to:
+      messages
+      message_template_status_update
+      phone_number_quality_update
+  Test: send "hi" from your own phone to the business number. WhatsApp ->
+  Settings shows the time of the last webhook, and the message appears under
+  WhatsApp -> Chats.
+
+STEP 7 - Go live and give access
+  1. App must be Live (app dashboard -> Publish; needs the privacy policy URL).
+  2. WhatsApp -> Settings: switch "WhatsApp campaigns" ON, set cost estimate
+     rates if you like.
+  3. WhatsApp -> Access: give Admins / Callers access and daily limits.
+
+STEP 8 - First campaign (safe test)
+  1. WhatsApp -> Templates -> New: write the message, add a picture if
+     wanted, keep the "Stop promotions" button for marketing -> Submit.
+     Wait for "Approved" (minutes to a day).
+  2. WhatsApp -> Segments -> upload a CSV with 3-5 of YOUR OWN numbers.
+  3. WhatsApp -> Campaigns -> New: segment + template, fill variables, check
+     preview and cost -> Send now. Watch the report.
+  4. Reply from your phone and answer it from WhatsApp -> Chats.
+
+GOOD TO KNOW
+- New numbers can message 250 different people a day; Meta raises it
+  automatically (1K -> 10K -> 100K -> unlimited) while quality stays good.
+- Free-form chat replies are allowed only within 24 hours of the person's
+  last message; otherwise send a template (the CRM enforces this).
+- If the token stops working, all sending pauses with an explanation: paste
+  a new token in WhatsApp -> Settings and resume.
+
+
+==============================================================================
+ 8. WAHA - PER-COUNSELLOR WHATSAPP (NOT BUILT YET - READ BEFORE DECIDING)
+==============================================================================
+
+CURRENT STATUS IN THE CRM
+- NOT built. Only a design exists (README -> "Phase 2 design notes").
+- Today the CRM's "WhatsApp" button on a lead opens wa.me on the Caller's own
+  phone, and the official number (section 7) covers campaigns and chat.
+- Setting up WAHA on a server does nothing in the CRM until the Phase 2
+  integration is built. Nothing below changes the CRM.
+
+WHAT WAHA IS
+WAHA (WhatsApp HTTP API, by devlikeapro) is self-hosted software that logs
+into a normal WhatsApp / WhatsApp Business app account as a "linked device"
+(like WhatsApp Web) and exposes it as an API. The idea for Phase 2: each
+counsellor links their own WhatsApp number by scanning a QR code, and their
+chats with leads appear in and can be sent from the CRM.
+
+RISKS - PLEASE READ
+- It is UNOFFICIAL. Automating the WhatsApp app is against WhatsApp's terms.
+  WhatsApp can BAN the counsellor's number, temporarily or permanently,
+  especially after many messages to people who don't have the number saved,
+  bulk sending, or reports/blocks.
+- Never use WAHA for bulk or campaign messages - use the official Cloud API
+  (section 7) for that.
+- WhatsApp app updates can break it until WAHA is updated.
+- The phone must stay online/charged periodically; linked devices are logged
+  out if the phone is offline for a long time.
+- Chats from the counsellor's personal number would be stored in the CRM -
+  agree this with staff and follow your privacy policy.
+Recommendation: use the official number's Chats (already built) for
+institute conversations. Choose WAHA only if counsellors must use their own
+numbers and you accept the ban risk.
+
+REQUIREMENTS (if you decide to go ahead)
+- A server with Docker. Either the same Droplet (upgrade to 4 GB RAM if using
+  the WEBJS engine, which runs a browser per session) or a separate small
+  Droplet. Lighter engines (NOWEB, GOWS) need less memory.
+- One WhatsApp (or WhatsApp Business app) number per counsellor, on a phone
+  they keep with them.
+- A secret API key for WAHA and a webhook secret (HMAC key).
+- The Phase 2 CRM build (estimated as its own milestone): sessions table,
+  QR-linking screen per counsellor, inbound webhook at a NEW path such as
+  /api/integrations/waha/webhook (the existing
+  /api/integrations/whatsapp/webhook is used by the official API), message
+  storage, lead timeline, and "send from my number" on the lead page.
+
+PREPARING WAHA ITSELF (can be done now; from WAHA's documentation)
+  1. Install Docker on the server.
+  2. In an empty folder (e.g. /srv/waha):
+         docker pull devlikeapro/waha
+         docker run --rm -v "$(pwd)":/app/env devlikeapro/waha init-waha /app/env
+     This writes a .env with WAHA_API_KEY, WAHA_DASHBOARD_USERNAME and
+     WAHA_DASHBOARD_PASSWORD. Keep them secret.
+  3. Run it, keeping sessions on disk, and listening ONLY on the server
+     itself (never expose WAHA directly to the internet):
+         docker run -d --restart unless-stopped --env-file "$(pwd)/.env" \
+           -v "$(pwd)/sessions:/app/.sessions" \
+           -p 127.0.0.1:3001:3000 --name waha devlikeapro/waha
+     (Port 3001 on the host because the CRM already uses 3000.)
+  4. Every API call must carry the header  X-Api-Key: <WAHA_API_KEY>.
+  5. Create a session per counsellor: POST /api/sessions with a name (for
+     example "caller-asha") and a webhook config:
+         {"name":"caller-asha","config":{"webhooks":[{
+            "url":"https://YOUR-DOMAIN/api/integrations/waha/webhook",
+            "events":["message"],
+            "hmac":{"key":"<random webhook secret>"}}]}}
+     (That CRM address only works after the Phase 2 build.)
+  6. Link the phone: GET /api/<session>/auth/qr gives the QR code; the
+     counsellor opens WhatsApp -> Linked devices -> Link a device and scans
+     it (or POST /api/<session>/auth/request-code to pair with a code).
+     The session status should become WORKING (others: STARTING,
+     SCAN_QR_CODE, FAILED, STOPPED).
+  7. Back up the sessions folder; losing it means every counsellor must
+     scan again.
+  Check WAHA's current docs (waha.devlike.pro) before installing - versions
+  change often.
+
+If you want WAHA built into the CRM, ask for it as the next milestone; it
+will include the sessions screen, webhook security, message storage and
+limits that reduce ban risk (no bulk, per-day caps).
+
+
+==============================================================================
+ 9. FINAL GO-LIVE CHECKLIST
+==============================================================================
+  [ ] https://YOUR-DOMAIN/api/health -> {"ok":true,"db":"up"}
+  [ ] Super Admin can sign in; centres, programs, classes, sources, Callers
+      are set up in Settings / Users.
+  [ ] Push: VAPID keys set; one phone receives a test notification
+      (assign a lead to a Caller).
+  [ ] Website form: curl test returns 201; lead visible.
+  [ ] Meta: Page connected; Lead Ads Testing Tool lead arrives as Test lead;
+      app is Live.
+  [ ] Google Ads: "Send test data" arrives; mapping checked.
+  [ ] Google Sheets: /sync shows healthy; tabs filled.
+  [ ] WhatsApp: Save and test OK; webhook "last received" updates after you
+      message the number; template approved; test campaign to your own
+      numbers delivered; reply visible in Chats.
+  [ ] Uptime monitor on https://YOUR-DOMAIN/api/health.
+  [ ] Copy of /etc/lms/lms.env stored safely (password manager).
+  [ ] Neon point-in-time history covers at least 7 days.
+
+
+==============================================================================
+ 10. WHERE TO LOOK WHEN SOMETHING FAILS
+==============================================================================
+- Lead didn't arrive: Settings -> Integrations -> Recent deliveries (each
+  delivery, its error, and a Retry button).
+- Sheets backup: /sync page.
+- WhatsApp: WhatsApp -> Settings (connection, quality, last webhook),
+  campaign page (paused reason), chat bubbles (Meta's reason on failures).
+- Server log:  journalctl -u lms -f
+- Settings check:  ENV_FILE=/etc/lms/lms.env npm run env:check
+  (run inside /srv/lms/current as the lms user)
+
+ADDRESSES TO GIVE THE PLATFORMS (summary)
+  Website forms   POST https://YOUR-DOMAIN/api/webhooks/leads
+                  header x-webhook-secret: <INBOUND_WEBHOOK_SECRET>
+  Meta Lead Ads   https://YOUR-DOMAIN/api/integrations/meta/webhook
+                  verify token = META_VERIFY_TOKEN, field "leadgen"
+  Google Ads      https://YOUR-DOMAIN/api/integrations/google-ads/webhook
+                  key = from Settings -> Integrations
+  WhatsApp        https://YOUR-DOMAIN/api/integrations/whatsapp/webhook
+                  verify token = META_VERIFY_TOKEN, fields messages,
+                  message_template_status_update, phone_number_quality_update
+  WAHA (future)   https://YOUR-DOMAIN/api/integrations/waha/webhook
+                  (not built yet)
+==============================================================================

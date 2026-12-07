@@ -1,0 +1,53 @@
+# /etc/systemd/system/lms.service — the Admissions CRM web app (installed by deploy/setup-droplet.sh).
+# One always-on Node process behind Caddy. Reminders, push and the Sheets sync run inside it
+# every minute (INTERNAL_SCHEDULER=on), so no cron job is needed.
+#
+#   sudo systemctl status lms        journalctl -u lms -f        sudo systemctl restart lms
+
+[Unit]
+Description=Admissions CRM (Next.js)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lms
+Group=lms
+WorkingDirectory=/srv/lms/current
+# These win over the env file. HOSTNAME=127.0.0.1: only Caddy can reach the app.
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=HOSTNAME=127.0.0.1
+# Node reads the env file itself (same parser as `ENV_FILE=… npm run migrate`).
+ExecStart=/usr/bin/node --env-file=/etc/lms/lms.env .next/standalone/server.js
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+# Hardening: no privileges, read-only system, writable app folder only.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/lms
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+# AF_NETLINK: Node lists network interfaces at startup.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LockPersonality=true
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0027
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

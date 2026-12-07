@@ -1,0 +1,48 @@
+# /etc/caddy/Caddyfile — HTTPS in front of the app (installed by deploy/setup-droplet.sh).
+# Caddy gets and renews the Let's Encrypt certificate by itself. Point the domain's A record
+# at the Droplet first. Replace both placeholders (setup-droplet.sh does it for you).
+#
+#   sudo systemctl reload caddy      journalctl -u caddy -f
+
+{
+	email ACME_EMAIL_PLACEHOLDER
+}
+
+DOMAIN_PLACEHOLDER {
+	encode zstd gzip
+
+	# Imports accept files up to 10 MB; nothing else needs more.
+	request_body {
+		max_size 12MB
+	}
+
+	# Caddy replaces any X-Forwarded-For a client sends with the real address, so the app's
+	# rate limits can't be dodged by faking it. If you later put Cloudflare in front, add
+	# `trusted_proxies` for its ranges in the global options.
+	reverse_proxy 127.0.0.1:3000 {
+		header_up X-Real-IP {remote_host}
+	}
+
+	# Access log without secrets: webhook / cron secrets and the Meta verify token are redacted.
+	log {
+		output file /var/log/caddy/lms-access.log {
+			roll_size 20MiB
+			roll_keep 5
+		}
+		format filter {
+			request>uri query {
+				replace secret REDACTED
+				replace hub.verify_token REDACTED
+			}
+			request>headers>X-Webhook-Secret delete
+			request>headers>X-Cron-Secret delete
+			request>headers>Authorization delete
+			request>headers>Cookie delete
+		}
+	}
+}
+
+# www → apex (only if you also pointed www at the Droplet; otherwise delete this block)
+# www.DOMAIN_PLACEHOLDER {
+# 	redir https://DOMAIN_PLACEHOLDER{uri} permanent
+# }
