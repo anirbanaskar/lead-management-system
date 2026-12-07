@@ -13,6 +13,7 @@ set -euo pipefail
 APP_DIR=${APP_DIR:-/srv/lms}
 ENV_FILE=${ENV_FILE:-/etc/lms/lms.env}
 KEEP=${KEEP_RELEASES:-3}
+PORT=${PORT:-$(sed -n 's/^PORT=//p' "$ENV_FILE" 2>/dev/null | tail -1)}
 PORT=${PORT:-3000}
 SERVICE=${SERVICE:-lms}
 REPO=$APP_DIR/repo
