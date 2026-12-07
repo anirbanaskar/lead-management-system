@@ -149,9 +149,13 @@ STEP 2 - Webhook
   3. Subscribe to the field "leadgen".
 
 STEP 3 - Permissions
-  Needed: leads_retrieval, pages_manage_metadata, pages_show_list,
-          pages_read_engagement, and ads_read (optional - only to store
+  Needed: leads_retrieval, pages_manage_metadata, pages_manage_ads,
+          pages_show_list, pages_read_engagement, and ads_read (optional - only to store
           campaign / ad set / ad NAMES instead of just ids).
+  - pages_manage_ads is required to load the Page's lead forms ("Sync forms");
+    without it Facebook answers "(#200) Requires pages_manage_ads permission".
+    After adding a permission, generate a NEW token that includes it and
+    connect the Page again - an existing token never gains new permissions.
   - In Development mode these work only for app admins/testers.
   - For real use switch the app to Live (top of the app dashboard).
     Meta may ask for Business verification and App Review / Advanced access
