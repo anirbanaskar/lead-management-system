@@ -14,9 +14,11 @@ import {
   getRefNames,
   getStageEntries,
   getTrend,
+  getUtmOptions,
   type Dimension,
   type KpiValues,
   type RefNames,
+  type UtmOptions,
 } from "@/lib/db/queries/dashboard";
 import { getSetting } from "@/lib/db/queries/settings";
 import { getLookups, type StageOption } from "@/lib/db/queries/taxonomy";
@@ -97,6 +99,8 @@ export interface DashboardData {
   callStatus: CallStatusView;
   followUps: TableModel;
   neverCalledHours: number;
+  /** Captured UTM values within the viewer's scope, for the filter dropdowns. */
+  utmOptions: UtmOptions;
 }
 
 // ---------------------------------------------------------------------------
@@ -122,6 +126,7 @@ const linkFilters = (f: DashboardFilters): LinkFilters => ({
   status: f.status,
   stage: f.stage,
   caller: f.caller,
+  utm: f.utm,
 });
 
 interface Ctx {
@@ -537,7 +542,7 @@ export async function loadDashboard(user: SessionUser, f: DashboardFilters): Pro
     getSetting("never_called_alert_hours"),
   ]);
 
-  const [cur, prev, trend, funnel, entries, counsellors, dims, callStatus, followUps] = await Promise.all([
+  const [cur, prev, trend, funnel, entries, counsellors, dims, callStatus, followUps, utmOptions] = await Promise.all([
     getKpis(ctx.scope, f, f.range),
     getKpis(ctx.scope, f, previous),
     getTrend(ctx.scope, f, f.range, f.group),
@@ -547,6 +552,7 @@ export async function loadDashboard(user: SessionUser, f: DashboardFilters): Pro
     Promise.all(DIMENSIONS.map((d) => dimensionTable(ctx, d))),
     callStatusView(ctx),
     followUpTable(ctx, neverCalledHours),
+    getUtmOptions(ctx.scope),
   ]);
 
   return {
@@ -562,6 +568,7 @@ export async function loadDashboard(user: SessionUser, f: DashboardFilters): Pro
     callStatus,
     followUps,
     neverCalledHours,
+    utmOptions,
   };
 }
 

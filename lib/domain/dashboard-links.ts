@@ -1,4 +1,5 @@
 import type { DateRange } from "@/lib/domain/date-range";
+import { activeUtm, type UtmFilters } from "@/lib/domain/utm";
 
 /**
  * Builds the /leads URL behind every dashboard number, so a click opens the leads that make it up.
@@ -14,6 +15,7 @@ export interface LinkFilters {
   status: string[];
   stage: string[];
   caller: string[];
+  utm: UtmFilters;
 }
 
 export type Drill =
@@ -40,6 +42,7 @@ export function leadsHref(f: LinkFilters, drill: Drill, extra: Extra = {}): stri
   set("program", f.program);
   set("source", f.source);
   set("stage", f.stage);
+  for (const [k, v] of activeUtm(f.utm)) set(k, v);
 
   const leadSide = () => {
     set("owner", f.caller);

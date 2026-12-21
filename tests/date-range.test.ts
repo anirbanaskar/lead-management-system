@@ -152,6 +152,7 @@ describe("leadsHref", () => {
     status: [],
     stage: [],
     caller: [id],
+    utm: {},
   };
   const parse = (href: string) => Object.fromEntries(new URL(href, "http://x").searchParams);
 
@@ -178,6 +179,12 @@ describe("leadsHref", () => {
     const q = parse(leadsHref(base, { kind: "entered", stages: ["a", "b"], cohort: true }));
     expect(q).toMatchObject({ ev: "entered", evStage: "a,b", from: "2026-11-01", to: "2026-11-30" });
     expect(q.evFrom).toBeUndefined();
+  });
+
+  it("carries UTM filters to the lead list", () => {
+    const q = parse(leadsHref({ ...base, utm: { utm_source: "google", utm_medium: "-" } }, { kind: "called" }));
+    expect(q).toMatchObject({ utm_source: "google", utm_medium: "-", ev: "called" });
+    expect(q.utm_campaign).toBeUndefined();
   });
 
   it("lets a row override a filter", () => {

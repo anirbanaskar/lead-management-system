@@ -71,6 +71,12 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
     ["Source", lead.sourceName],
     ["Campaign", [lead.campaignName, lead.adsetName, lead.adName].filter(Boolean).join(" / ") || null],
     ["Form", lead.formName],
+    ["UTM source", lead.utmSource],
+    ["UTM medium", lead.utmMedium],
+    ["UTM campaign", lead.utmCampaign],
+    ["UTM term", lead.utmTerm],
+    ["UTM content", lead.utmContent],
+    ["Landing page", landingPageLink(lead.landingPage)],
     ["Enquiries", lead.enquiryCount > 1 ? `${lead.enquiryCount} times` : null],
     ["Added", `${fmtDate(lead.createdAt)}${lead.createdByName ? ` by ${lead.createdByName}` : ""}`],
   ];
@@ -180,6 +186,17 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
         </Card>
       </div>
     </div>
+  );
+}
+
+/** Only http(s) URLs become links (the value comes from outside the CRM). */
+function landingPageLink(url: string | null): React.ReactNode {
+  if (!url) return null;
+  if (!/^https?:\/\//i.test(url)) return url;
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer nofollow" className="text-primary break-all underline">
+      {url}
+    </a>
   );
 }
 

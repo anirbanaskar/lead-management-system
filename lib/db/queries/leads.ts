@@ -1,5 +1,6 @@
 import type { Scope } from "@/lib/auth/roles";
 import { looksLikePhone, phoneSearchDigits } from "@/lib/domain/phone";
+import { activeUtm, UTM_NONE, type UtmFilters } from "@/lib/domain/utm";
 import { db, type Queryable } from "@/lib/db/pool";
 import { leadScopeSql, SqlParams } from "@/lib/db/sql";
 import type { LeadFilters, LeadSort, Priority, UpdateLeadInput } from "@/lib/validation/leads";
@@ -62,6 +63,9 @@ export interface LeadDetail extends LeadListRow {
   utmSource: string | null;
   utmMedium: string | null;
   utmCampaign: string | null;
+  utmTerm: string | null;
+  utmContent: string | null;
+  landingPage: string | null;
   isTest: boolean;
   createdByName: string | null;
   updatedAt: Date;
@@ -101,6 +105,13 @@ const SORT_SQL: Record<LeadSort, string> = {
 
 /** The campaign label the dashboard groups by: campaign name, else form name, else UTM campaign ("" = none). */
 export const CAMPAIGN_SQL = `COALESCE(NULLIF(btrim(l.campaign_name), ''), NULLIF(btrim(l.form_name), ''), NULLIF(btrim(l.utm_campaign), ''), '')`;
+
+/** UTM conditions (exact value, ignoring surrounding spaces; "-" = not set). Column names = param names. */
+export function utmSql(f: UtmFilters, p: SqlParams): string[] {
+  return activeUtm(f).map(([col, v]) =>
+    v === UTM_NONE ? `NULLIF(btrim(l.${col}), '') IS NULL` : `btrim(l.${col}) = ${p.add(v)}`,
+  );
+}
 
 /** Name / email / phone search condition. Phone: any format, partial digits. Name/email: fuzzy (pg_trgm). */
 function searchSql(q: string, p: SqlParams): string {
@@ -142,6 +153,7 @@ function filterSql(f: LeadFilters, p: SqlParams): string[] {
   if (f.from) w.push(`l.created_at >= (${p.add(f.from)}::date::timestamp AT TIME ZONE 'Asia/Kolkata')`);
   if (f.to) w.push(`l.created_at < ((${p.add(f.to)}::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')`);
   if (f.campaign) w.push(`${CAMPAIGN_SQL} = ${p.add(f.campaign === "-" ? "" : f.campaign)}`);
+  w.push(...utmSql(f, p));
   if (f.minAge) w.push(`l.created_at < now() - make_interval(hours => ${p.add(f.minAge)}::int)`);
   if (f.ev) {
     const from = f.evFrom ? p.add(f.evFrom) : null;
@@ -307,7 +319,8 @@ export async function getLeadDetail(id: string, q: Queryable = db): Promise<Lead
             l.last_contacted_at AS "lastContactedAt", l.enquiry_count AS "enquiryCount", l.consecutive_not_connected AS "consecutiveNotConnected",
             l.campaign_name AS "campaignName", l.adset_name AS "adsetName", l.ad_name AS "adName",
             l.form_name AS "formName", l.utm_source AS "utmSource", l.utm_medium AS "utmMedium",
-            l.utm_campaign AS "utmCampaign", l.is_test AS "isTest",
+            l.utm_campaign AS "utmCampaign", l.utm_term AS "utmTerm", l.utm_content AS "utmContent",
+            l.landing_page AS "landingPage", l.is_test AS "isTest",
             cu.name AS "createdByName", l.updated_at AS "updatedAt"
        FROM leads l ${LIST_JOINS}
        LEFT JOIN users cu ON cu.id = l.created_by

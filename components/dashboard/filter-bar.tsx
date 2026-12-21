@@ -16,6 +16,7 @@ import {
   type Grouping,
   type RangePreset,
 } from "@/lib/domain/date-range";
+import { UTM_LABEL, UTM_NONE, UTM_PARAMS, type UtmParam } from "@/lib/domain/utm";
 import { cn } from "@/lib/utils";
 
 interface Opt {
@@ -24,6 +25,7 @@ interface Opt {
 }
 
 const DIM_KEYS = ["centre", "class", "program", "source", "status", "stage", "caller"] as const;
+const FILTER_KEYS = [...DIM_KEYS, ...UTM_PARAMS] as const;
 const GROUP_LABEL: Record<Grouping, string> = { day: "Day", week: "Week", month: "Month" };
 
 /** Global dashboard filters. Everything lives in the URL, so a view can be bookmarked and shared. */
@@ -33,6 +35,7 @@ export function DashboardFilterBar({
   previous,
   group,
   options,
+  utmOptions,
   showCaller,
 }: {
   preset: RangePreset;
@@ -48,10 +51,12 @@ export function DashboardFilterBar({
     stages: Opt[];
     callers: Opt[];
   };
+  /** Captured values per UTM field, most used first. */
+  utmOptions: Record<UtmParam, { value: string; n: number }[]>;
   showCaller: boolean;
 }) {
   const { params, update, pending } = useUrlState();
-  const activeDims = DIM_KEYS.filter((k) => params.get(k)).length;
+  const activeDims = FILTER_KEYS.filter((k) => params.get(k)).length;
   const [open, setOpen] = useState(activeDims > 0);
 
   const setPreset = (p: RangePreset) => {
@@ -87,6 +92,32 @@ export function DashboardFilterBar({
       </div>
     );
   };
+
+  // UTM values are free text (they can contain commas), so one value per field.
+  const utmSelect = (key: UtmParam) => {
+    const value = params.get(key) ?? "";
+    const list = utmOptions[key];
+    if (!list.length && !value) return null;
+    const known = value === "" || value === UTM_NONE || list.some((o) => o.value === value);
+    return (
+      <div key={key} className="flex min-w-0 flex-col gap-1">
+        <Label htmlFor={`d-${key}`} className="text-muted-foreground text-xs">
+          {UTM_LABEL[key]}
+        </Label>
+        <NativeSelect id={`d-${key}`} value={value} onChange={(e) => update({ [key]: e.target.value || null })}>
+          <option value="">All</option>
+          <option value={UTM_NONE}>Not set</option>
+          {!known && <option value={value}>{value}</option>}
+          {list.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.value} ({o.n})
+            </option>
+          ))}
+        </NativeSelect>
+      </div>
+    );
+  };
+  const utmSelects = UTM_PARAMS.map(utmSelect).filter(Boolean);
 
   return (
     <div className={cn("flex flex-col gap-3", pending && "opacity-70 transition-opacity")} aria-busy={pending}>
@@ -162,7 +193,7 @@ export function DashboardFilterBar({
           <Button
             variant="ghost"
             className="h-10"
-            onClick={() => update(Object.fromEntries(DIM_KEYS.map((k) => [k, null])))}
+            onClick={() => update(Object.fromEntries(FILTER_KEYS.map((k) => [k, null])))}
           >
             <X aria-hidden /> Clear
           </Button>
@@ -186,6 +217,14 @@ export function DashboardFilterBar({
           {showCaller && select("caller", "Caller", options.callers)}
           {select("stage", "Current stage", options.stages)}
           {select("status", "Status", options.statuses)}
+          {utmSelects.length > 0 && (
+            <>
+              <p className="text-muted-foreground border-t pt-3 text-xs font-medium sm:col-span-2 lg:col-span-4">
+                Campaign tracking (UTM)
+              </p>
+              {utmSelects}
+            </>
+          )}
         </div>
       )}
     </div>

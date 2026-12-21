@@ -52,6 +52,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
         previous={data.previous}
         group={filters.group}
         showCaller={admin}
+        utmOptions={data.utmOptions}
         options={{
           centres,
           classes: lookups.classes,
@@ -153,6 +154,10 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
           <li>
             Call numbers count calls, so tapping one opens the <strong>leads</strong> behind them: 40 calls to 25 leads
             open a list of 25.
+          </li>
+          <li>
+            <strong>UTM</strong> filters match the UTM values captured when the lead first came in (from the website
+            form, an import, or the landing page URL). “Not set” finds leads without one.
           </li>
           <li>Test leads from Meta and Google are never counted.</li>
         </ul>

@@ -4,6 +4,8 @@ import { safeEqual } from "@/lib/crypto";
 import { db, withProject } from "@/lib/db/pool";
 import { recordIntake } from "@/lib/db/queries/intakes";
 import { enforceRateLimit } from "@/lib/db/queries/rate-limits";
+import { normKey } from "@/lib/domain/lead-fields";
+import { UTM_PARAMS, utmFromUrl } from "@/lib/domain/utm";
 import { getEnv } from "@/lib/env";
 import { badRequest, HttpError, unauthorized } from "@/lib/errors";
 import { processIntake } from "@/lib/services/intake-processor";
@@ -96,8 +98,23 @@ const handler = route({ auth: "public", csrf: false }, async ({ req, ip }) => {
   return withProject(projectId, () => accept(req, raw, ip));
 });
 
+/**
+ * UTMs the body didn't send: from the webhook URL (?utm_source=… on the form's action URL), else from
+ * the Referer, which is the landing page when a browser form posts directly.
+ */
+function addMissingUtm(req: NextRequest, flat: Record<string, string>): void {
+  const have = new Set(Object.keys(flat).map(normKey));
+  const fromReferer = utmFromUrl(req.headers.get("referer"));
+  for (const k of UTM_PARAMS) {
+    if (have.has(normKey(k))) continue;
+    const v = req.nextUrl.searchParams.get(k)?.trim().slice(0, 200) || fromReferer[k];
+    if (v) flat[k] = v;
+  }
+}
+
 async function accept(req: NextRequest, raw: Record<string, unknown>, ip: string | null) {
   const flat = flatten(raw);
+  addMissingUtm(req, flat);
   const externalId = (flat.external_id || flat.externalId || req.headers.get("idempotency-key") || "").slice(0, 200);
   const fields = Object.fromEntries(Object.entries(flat).filter(([k]) => !META_KEYS.has(k.toLowerCase())));
 

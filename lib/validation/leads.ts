@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { normalizePhone } from "@/lib/domain/phone";
+import { UTM_PARAMS, type UtmParam } from "@/lib/domain/utm";
 
 /** Shared by the API (server) and the lead forms (client). */
 
@@ -134,6 +135,19 @@ const isoDate = z
   .optional()
   .catch(undefined);
 
+/** Exact UTM value (as captured), or "-" for "not set". Shared with the dashboard filters. */
+const utmValue = z
+  .string()
+  .trim()
+  .max(200)
+  .optional()
+  .transform((v) => v || undefined)
+  .catch(undefined);
+export const utmFilterShape = Object.fromEntries(UTM_PARAMS.map((k) => [k, utmValue])) as Record<
+  UtmParam,
+  typeof utmValue
+>;
+
 export const LEAD_SORTS = ["created", "name", "follow_up", "last_called", "priority", "stage"] as const;
 export type LeadSort = (typeof LEAD_SORTS)[number];
 
@@ -183,6 +197,7 @@ export const leadFiltersSchema = z.object({
     .max(300)
     .optional()
     .transform((v) => v || undefined),
+  ...utmFilterShape,
   /** Created at least this many hours ago. */
   minAge: z.coerce
     .number()

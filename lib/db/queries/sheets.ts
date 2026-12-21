@@ -342,6 +342,7 @@ const SOURCES: Record<SheetEntity, { from: string; key: string; id: string }> = 
              ${ist("l.created_at")} AS created_ist, ${ist("l.updated_at")} AS updated_ist,
              ${iso("l.created_at")} AS created_iso, ${iso("l.updated_at")} AS updated_iso,
              ${iso("l.next_follow_up_at")} AS next_follow_up_iso,
+             l.utm_term, l.utm_content, l.landing_page,
              l.created_at::text AS _k
            FROM leads l
            LEFT JOIN centres ce ON ce.id = l.centre_id

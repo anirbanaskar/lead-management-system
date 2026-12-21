@@ -1,8 +1,9 @@
 import "server-only";
 import type { Scope } from "@/lib/auth/roles";
 import type { DateRange, Grouping } from "@/lib/domain/date-range";
+import { UTM_PARAMS, type UtmParam } from "@/lib/domain/utm";
 import { db, type Queryable } from "@/lib/db/pool";
-import { CAMPAIGN_SQL } from "@/lib/db/queries/leads";
+import { CAMPAIGN_SQL, utmSql } from "@/lib/db/queries/leads";
 import { leadScopeSql, SqlParams } from "@/lib/db/sql";
 import type { DashboardFilters } from "@/lib/validation/dashboard";
 
@@ -20,7 +21,7 @@ import type { DashboardFilters } from "@/lib/validation/dashboard";
  * - Funnel: leads created in the period, by the furthest stage each has reached so far.
  * Test leads are excluded everywhere.
  *
- * Filters: centre / class / program / source / stage always describe the lead. Caller and status describe
+ * Filters: centre / class / program / source / stage / UTM always describe the lead. Caller and status describe
  * the lead's owner and last status for lead counts, and the call's Caller and status for call counts.
  */
 
@@ -39,6 +40,7 @@ function conds(scope: Scope, f: DashboardFilters, p: SqlParams, mode: Mode): str
   anyOf("l.program_id", f.program);
   anyOf("l.source_id", f.source);
   anyOf("l.current_stage_id", f.stage);
+  w.push(...utmSql(f.utm, p));
   if (mode === "lead") {
     anyOf("l.last_status_id", f.status);
     anyOf("l.assigned_to", f.caller);
@@ -475,5 +477,27 @@ export async function getRefNames(q: Queryable = db): Promise<RefNames> {
   );
   const out: RefNames = { centre: new Map(), class: new Map(), program: new Map(), source: new Map() };
   for (const r of rows) out[r.t].set(r.id, r.name);
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// UTM values for the filter dropdowns (most used first, within the viewer's scope)
+// ---------------------------------------------------------------------------
+
+export type UtmOptions = Record<UtmParam, { value: string; n: number }[]>;
+
+export async function getUtmOptions(scope: Scope, perField = 200, q: Queryable = db): Promise<UtmOptions> {
+  const p = new SqlParams();
+  const scopeCond = leadScopeSql(scope, p);
+  const limit = p.add(perField);
+  const parts = UTM_PARAMS.map(
+    (col) => `(SELECT '${col}' AS k, btrim(l.${col}) AS v, count(*)::int AS n
+                 FROM leads l
+                WHERE NOT l.is_test AND ${scopeCond} AND NULLIF(btrim(l.${col}), '') IS NOT NULL
+                GROUP BY 2 ORDER BY 3 DESC, 2 LIMIT ${limit})`,
+  );
+  const { rows } = await q.query<{ k: UtmParam; v: string; n: number }>(parts.join(" UNION ALL "), p.values);
+  const out = Object.fromEntries(UTM_PARAMS.map((k) => [k, [] as { value: string; n: number }[]])) as UtmOptions;
+  for (const r of rows) out[r.k].push({ value: r.v, n: r.n });
   return out;
 }

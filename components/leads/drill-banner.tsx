@@ -1,10 +1,21 @@
 import Link from "next/link";
 import { LayoutDashboard, X } from "lucide-react";
 import { formatRange } from "@/lib/domain/date-range";
+import { activeUtm, describeUtm, UTM_PARAMS } from "@/lib/domain/utm";
 import type { Lookups } from "@/lib/db/queries/taxonomy";
 import type { LeadFilters } from "@/lib/validation/leads";
 
-export const DRILL_KEYS = ["ev", "evFrom", "evTo", "evBy", "evStatus", "evStage", "campaign", "minAge"] as const;
+export const DRILL_KEYS = [
+  "ev",
+  "evFrom",
+  "evTo",
+  "evBy",
+  "evStatus",
+  "evStage",
+  "campaign",
+  "minAge",
+  ...UTM_PARAMS,
+] as const;
 
 /** Explains the extra filters a dashboard link applied (they aren't in the filter panel), with a way out. */
 export function DrillBanner({
@@ -18,7 +29,7 @@ export function DrillBanner({
   userNames: Record<string, string>;
   searchParams: Record<string, string | string[] | undefined>;
 }) {
-  if (!f.ev && !f.campaign && !f.minAge) return null;
+  if (!f.ev && !f.campaign && !f.minAge && !activeUtm(f).length) return null;
 
   const names = (ids: string[], list: { id: string; name: string }[]) =>
     ids.map((id) => list.find((o) => o.id === id)?.name ?? "—").join(", ");
@@ -42,6 +53,7 @@ export function DrillBanner({
     parts.push(`${f.evStage.length > 1 ? "Reached" : "Entered"} ${stages} ${when}`);
   }
   if (f.campaign) parts.push(f.campaign === "-" ? "No campaign or form" : `Campaign / form “${f.campaign}”`);
+  parts.push(...describeUtm(f));
   if (f.minAge) parts.push(`Created more than ${f.minAge} hours ago`);
 
   // Same URL without the drill-down keys.

@@ -8,6 +8,8 @@ import {
   type Grouping,
   type RangePreset,
 } from "@/lib/domain/date-range";
+import { activeUtm, type UtmFilters } from "@/lib/domain/utm";
+import { utmFilterShape } from "@/lib/validation/leads";
 
 const csvUuids = z
   .string()
@@ -33,6 +35,7 @@ export const dashboardQuerySchema = z.object({
   status: csvUuids,
   stage: csvUuids,
   caller: csvUuids,
+  ...utmFilterShape,
 });
 type DashboardQuery = z.infer<typeof dashboardQuerySchema>;
 
@@ -49,6 +52,8 @@ export interface DashboardFilters {
   status: string[];
   stage: string[];
   caller: string[];
+  /** Exact UTM values ("-" = not set). */
+  utm: UtmFilters;
 }
 
 export function toDashboardFilters(q: DashboardQuery, now: Date): DashboardFilters {
@@ -65,6 +70,13 @@ export function toDashboardFilters(q: DashboardQuery, now: Date): DashboardFilte
     status: q.status,
     stage: q.stage,
     caller: q.caller,
+    utm: {
+      utm_source: q.utm_source,
+      utm_medium: q.utm_medium,
+      utm_campaign: q.utm_campaign,
+      utm_term: q.utm_term,
+      utm_content: q.utm_content,
+    },
   };
 }
 
@@ -86,5 +98,6 @@ export function dashboardQueryString(f: DashboardFilters): string {
   for (const k of ["centre", "class", "program", "source", "status", "stage", "caller"] as const) {
     if (f[k].length) sp.set(k, f[k].join(","));
   }
+  for (const [k, v] of activeUtm(f.utm)) sp.set(k, v);
   return sp.toString();
 }

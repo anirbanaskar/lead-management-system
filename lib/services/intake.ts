@@ -34,6 +34,7 @@ import {
   type ValueMapping,
 } from "@/lib/domain/lead-fields";
 import { formatPhone, normalizePhone } from "@/lib/domain/phone";
+import { utmFromUrl } from "@/lib/domain/utm";
 
 /**
  * One pipeline for every inbound lead (website webhook, Meta, Google Ads, CSV/XLSX rows).
@@ -202,6 +203,9 @@ export function buildLead(
   const d = ctx.defaults ?? {};
   const a = ctx.attribution ?? {};
   const cut = (s: string | undefined, n: number) => (s ? s.slice(0, n) : null);
+  const landingPage = a.landingPage ?? cut(v.landingPage, 1000);
+  // UTMs sent as their own fields win; otherwise take them from the landing page URL's query string.
+  const urlUtm = utmFromUrl(landingPage);
   result.lead = {
     fullName,
     phone: phone.e164,
@@ -229,12 +233,12 @@ export function buildLead(
     adId: a.adId ?? null,
     adName: a.adName ?? cut(v.adName, 300),
     formName: a.formName ?? null,
-    utmSource: a.utmSource ?? cut(v.utmSource, 200),
-    utmMedium: a.utmMedium ?? cut(v.utmMedium, 200),
-    utmCampaign: a.utmCampaign ?? cut(v.utmCampaign, 200),
-    utmTerm: a.utmTerm ?? cut(v.utmTerm, 200),
-    utmContent: a.utmContent ?? cut(v.utmContent, 200),
-    landingPage: a.landingPage ?? cut(v.landingPage, 1000),
+    utmSource: a.utmSource ?? cut(v.utmSource, 200) ?? urlUtm.utm_source ?? null,
+    utmMedium: a.utmMedium ?? cut(v.utmMedium, 200) ?? urlUtm.utm_medium ?? null,
+    utmCampaign: a.utmCampaign ?? cut(v.utmCampaign, 200) ?? urlUtm.utm_campaign ?? null,
+    utmTerm: a.utmTerm ?? cut(v.utmTerm, 200) ?? urlUtm.utm_term ?? null,
+    utmContent: a.utmContent ?? cut(v.utmContent, 200) ?? urlUtm.utm_content ?? null,
+    landingPage,
     isTest: ctx.isTest ?? false,
     customFields: custom,
     rawPayload: ctx.rawPayload ?? null,

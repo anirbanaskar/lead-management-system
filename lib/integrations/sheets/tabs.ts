@@ -70,6 +70,10 @@ export const LEADS_TAB: TabDef = {
     ["Created (ISO)", "created_iso"],
     ["Updated (ISO)", "updated_iso"],
     ["Next follow-up (ISO)", "next_follow_up_iso"],
+    // Added later: kept at the end so rows already in a backup sheet stay aligned.
+    ["UTM term", "utm_term"],
+    ["UTM content", "utm_content"],
+    ["Landing page", "landing_page"],
   ],
 };
 
