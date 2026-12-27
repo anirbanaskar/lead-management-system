@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Install Postgres on the Droplet as the CRM's future PRIMARY database, with the backup job.
-# Safe to re-run. It does NOT change which database the CRM uses — `lms_db.py switch` does that.
+# Install Postgres on the Droplet to hold a copy of the CRM's Neon database, refreshed every 5 minutes.
+# Safe to re-run. The CRM itself keeps using Neon.
 #
 #   From your Mac:   scp -r deploy/db root@DROPLET_IP:/root/lms-db
-#   On the Droplet:  bash /root/lms-db/setup-local-db.sh        (PG_MAJOR=18 to change version)
+#   On the Droplet:  bash /root/lms-db/setup-local-db.sh        (PG_MAJOR=19 to change version)
 #
 # PG_MAJOR must be at least the Postgres version of the Neon project being copied.
 set -euo pipefail
-PG_MAJOR=${PG_MAJOR:-17}
+PG_MAJOR=${PG_MAJOR:-18}
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 CONF=/etc/lms/backup.env
 [[ $EUID -eq 0 ]] || { echo "Run as root." >&2; exit 1; }
@@ -27,23 +27,17 @@ psql_su() { runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -p 5432 "$@"; }
 step "Database, roles and settings file"
 mkdir -p /etc/lms
 if ! grep -q '^LOCAL_DATABASE_URL=' "$CONF" 2>/dev/null; then
-  PW=$(openssl rand -hex 24)
-  if psql_su -tAc "SELECT 1 FROM pg_roles WHERE rolname='lms'" | grep -q 1; then
-    echo "ALTER ROLE lms PASSWORD '$PW';" | psql_su
-  else
-    # BYPASSRLS mirrors the Neon owner role; the app itself runs statements as crm_app.
-    echo "CREATE ROLE lms LOGIN BYPASSRLS PASSWORD '$PW';" | psql_su
-  fi
   cat >>"$CONF" <<CONFEOF
-# Local primary database (written by setup-local-db.sh)
-LOCAL_DATABASE_URL=postgresql://lms:$PW@127.0.0.1:5432/lms
-# Neon connection used for backups. Filled in by the switch; empty = local dump files only.
-NEON_BACKUP_URL=
-# Separate Neon database that receives the copy (the original database is never written to).
-BACKUP_DB=lms_backup
+# Local copy of the CRM database (written by setup-local-db.sh)
+LOCAL_DATABASE_URL=postgresql://lms:$(openssl rand -hex 24)@127.0.0.1:5432/lms
 KEEP_DAYS=14
 CONFEOF
 fi
+# BYPASSRLS mirrors the Neon owner role (the app itself runs statements as crm_app);
+# CREATEDB lets the backup job rebuild the copy under a temporary name.
+PW=$(sed -n 's#^LOCAL_DATABASE_URL=postgresql://lms:\([^@]*\)@.*#\1#p' "$CONF")
+psql_su -tAc "SELECT 1 FROM pg_roles WHERE rolname='lms'" | grep -q 1 || psql_su -c "CREATE ROLE lms LOGIN"
+echo "ALTER ROLE lms LOGIN BYPASSRLS CREATEDB PASSWORD '$PW';" | psql_su
 chown root:lms "$CONF"
 chmod 640 "$CONF"
 psql_su -tAc "SELECT 1 FROM pg_roles WHERE rolname='crm_app'" | grep -q 1 || psql_su -c "CREATE ROLE crm_app NOLOGIN NOBYPASSRLS"
@@ -58,8 +52,8 @@ install -m 644 "$HERE/lms-db-backup.service" "$HERE/lms-db-backup.timer" /etc/sy
 mkdir -p /etc/systemd/system/lms.service.d
 printf '[Unit]\nAfter=postgresql.service\nWants=postgresql.service\n' >/etc/systemd/system/lms.service.d/postgres.conf
 systemctl daemon-reload
-echo "Backup timer installed (enabled by the switch)."
+systemctl enable --now lms-db-backup.timer
 
 step "Done"
 ss -tln | grep -E ':5432\b' || true
-echo "Next, once Neon is reachable:  python3 /usr/local/lib/lms/lms_db.py switch"
+echo "Back up now with:  systemctl start lms-db-backup"

@@ -1,5 +1,5 @@
 [Unit]
-Description=CRM database backup (local file + copy in Neon)
+Description=CRM database backup (Neon to a local copy)
 After=postgresql.service network-online.target
 Wants=network-online.target
 

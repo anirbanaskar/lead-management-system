@@ -421,22 +421,23 @@ Migrations only ever add (new tables / columns / indexes), so the previous relea
 - Sending: lead page → `POST /api/integrations/whatsapp/send` → WAHA `sendText` for the counsellor's own session.
 - Later: Meta WhatsApp Cloud API for template reminders; native Android companion app posting to `POST /api/calls` with `source_of_log = 'device_calllog'`.
 
-## Local Postgres on the Droplet (primary) with a Neon backup
+## Copy of the database on the Droplet (every 5 minutes)
 
-Neon's free plan suspends a project that stays awake around the clock, which this app's
-every-minute scheduler does. `deploy/db/` moves the primary database onto the Droplet.
+Neon is the primary database. This app's every-minute scheduler keeps it awake around the clock,
+which is more than the free plan's compute allowance, so the project needs a paid Neon plan.
+`deploy/db/` keeps a copy in Postgres on the Droplet.
 
 ```bash
 scp -r deploy/db root@DROPLET_IP:/root/lms-db
-ssh root@DROPLET_IP 'bash /root/lms-db/setup-local-db.sh'            # installs Postgres, changes nothing in the app
-ssh root@DROPLET_IP 'python3 /usr/local/lib/lms/lms_db.py switch'    # once, when Neon is reachable
+ssh root@DROPLET_IP 'bash /root/lms-db/setup-local-db.sh'       # PG_MAJOR must be >= Neon's version
+ssh root@DROPLET_IP 'systemctl start lms-db-backup'             # run once now
 ```
 
-- `switch` copies Neon to the Droplet, checks every table's row count, repoints `DATABASE_URL`
-  and turns on the nightly backup (02:00 IST). It leaves the CRM on Neon if any step fails.
-- Each backup keeps a dump in `/srv/lms/backups` (14 days) and refreshes a separate Neon
-  database, `lms_backup`. The original Neon database is not written to again.
-- It is a nightly copy, not a live replica: losing the Droplet loses changes since 02:00.
-- Check: `journalctl -u lms-db-backup` · run now: `systemctl start lms-db-backup`.
-- Failover: point `DATABASE_URL` at the Neon host's `lms_backup` database, `DATABASE_SSL=require`,
-  restart. Keep a copy of `/etc/lms/lms.env` off the Droplet (`APP_ENCRYPTION_KEY`).
+- Runs every 5 minutes. Rebuilds the local `lms` database from a fresh dump of Neon; keeps every
+  dump from the last 24 hours and one per day for 14 days in `/srv/lms/backups`. Neon is only
+  read; a failed run keeps the previous copy.
+- It is not a live replica: it can be up to 5 minutes behind. Each run pulls the whole database
+  from Neon, so data transfer grows with the data. Check: `journalctl -u lms-db-backup`.
+- Failover: in `/etc/lms/lms.env` set `DATABASE_URL` to `LOCAL_DATABASE_URL` from
+  `/etc/lms/backup.env` and `DATABASE_SSL=disable`, then `systemctl restart lms`. The backup job
+  refuses to run while the CRM is not on Neon. Keep a copy of `lms.env` off the Droplet.

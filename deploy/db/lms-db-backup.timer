@@ -1,11 +1,10 @@
 [Unit]
-Description=Nightly CRM database backup
+Description=CRM database copy every 5 minutes
 
 [Timer]
-# 20:30 UTC = 02:00 IST. Once a day keeps Neon far inside its free compute allowance.
-OnCalendar=*-*-* 20:30:00 UTC
-Persistent=true
-RandomizedDelaySec=300
+# Every 5 minutes. A run never overlaps the previous one.
+OnCalendar=*:0/5
+AccuracySec=15
 
 [Install]
 WantedBy=timers.target
