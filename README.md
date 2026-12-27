@@ -420,3 +420,23 @@ Migrations only ever add (new tables / columns / indexes), so the previous relea
 - Flow: WAHA webhook → `POST /api/integrations/whatsapp/webhook` (secret header) → upsert message idempotently on `wa_message_id` → match `leads.phone` by E.164 → add a `whatsapp_message` branch to the `lead_timeline` view (the timeline UI is already keyed by `activity_type`).
 - Sending: lead page → `POST /api/integrations/whatsapp/send` → WAHA `sendText` for the counsellor's own session.
 - Later: Meta WhatsApp Cloud API for template reminders; native Android companion app posting to `POST /api/calls` with `source_of_log = 'device_calllog'`.
+
+## Local Postgres on the Droplet (primary) with a Neon backup
+
+Neon's free plan suspends a project that stays awake around the clock, which this app's
+every-minute scheduler does. `deploy/db/` moves the primary database onto the Droplet.
+
+```bash
+scp -r deploy/db root@DROPLET_IP:/root/lms-db
+ssh root@DROPLET_IP 'bash /root/lms-db/setup-local-db.sh'            # installs Postgres, changes nothing in the app
+ssh root@DROPLET_IP 'python3 /usr/local/lib/lms/lms_db.py switch'    # once, when Neon is reachable
+```
+
+- `switch` copies Neon to the Droplet, checks every table's row count, repoints `DATABASE_URL`
+  and turns on the nightly backup (02:00 IST). It leaves the CRM on Neon if any step fails.
+- Each backup keeps a dump in `/srv/lms/backups` (14 days) and refreshes a separate Neon
+  database, `lms_backup`. The original Neon database is not written to again.
+- It is a nightly copy, not a live replica: losing the Droplet loses changes since 02:00.
+- Check: `journalctl -u lms-db-backup` · run now: `systemctl start lms-db-backup`.
+- Failover: point `DATABASE_URL` at the Neon host's `lms_backup` database, `DATABASE_SSL=require`,
+  restart. Keep a copy of `/etc/lms/lms.env` off the Droplet (`APP_ENCRYPTION_KEY`).

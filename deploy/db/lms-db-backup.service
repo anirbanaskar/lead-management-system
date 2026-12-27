@@ -1,0 +1,16 @@
+[Unit]
+Description=CRM database backup (local file + copy in Neon)
+After=postgresql.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=lms
+Group=lms
+ExecStart=/usr/bin/python3 /usr/local/lib/lms/lms_db.py backup
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/lms/backups
